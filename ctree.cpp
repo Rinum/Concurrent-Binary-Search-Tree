@@ -1,39 +1,78 @@
+#ifndef CTREE_CPP
+#define CTREE_CPP
+
 #include "ctree.h"
+#include "tree.cpp"
 
-using namespace std;
+#include <stdexcept>
 
 template <class Object>
-void CTree<Object>::search(Object data){
-  pRoot->Q.push(new Command<Object>('s',new Node<Object>(data)));
+CTree<Object>::CTree(size_t maxNodes, int maxPartitions)
+  : spare(maxPartitions - 1), pRoot(NULL), stopped(false){
+  if(maxNodes < 2 || maxPartitions < 1)
+    throw std::invalid_argument("CTree needs maxNodes >= 2 and maxPartitions >= 1");
+
+  pRoot = new Tree<Object>(maxNodes, &spare);
+  pRoot->start();
 }
 
-
 template <class Object>
-void CTree<Object>::insert(Object data){
-  pRoot->Q.push(new Command<Object>('i',new Node<Object>(data)));
+CTree<Object>::~CTree(){
+  stop();
+  delete pRoot;
 }
 
 template <class Object>
-void CTree<Object>::destroy(Object data){
-  pRoot->Q.push(new Command<Object>('d',new Node<Object>(data)));
+void CTree<Object>::send(CommandType cmd, const Object& data, Result* result){
+  if(stopped)
+    throw std::logic_error("CTree used after stop()");
+  Command<Object> command = {cmd, data, result, NULL};
+  pRoot->Q.push(command);
+}
+
+template <class Object>
+bool CTree<Object>::ask(CommandType cmd, const Object& data){
+  Result result;
+  send(cmd, data, &result);
+  return result.get();
+}
+
+template <class Object>
+bool CTree<Object>::search(const Object& data){ return ask(SEARCH, data); }
+
+template <class Object>
+bool CTree<Object>::insert(const Object& data){ return ask(INSERT, data); }
+
+template <class Object>
+bool CTree<Object>::destroy(const Object& data){ return ask(DESTROY, data); }
+
+template <class Object>
+void CTree<Object>::searchAsync(const Object& data){ send(SEARCH, data, NULL); }
+
+template <class Object>
+void CTree<Object>::insertAsync(const Object& data){ send(INSERT, data, NULL); }
+
+template <class Object>
+void CTree<Object>::destroyAsync(const Object& data){ send(DESTROY, data, NULL); }
+
+template <class Object>
+void CTree<Object>::wait(){
+  if(stopped)
+    return;
+  Barrier barrier;
+  Command<Object> command = {BARRIER, Object(), NULL, &barrier};
+  pRoot->Q.push(command);
+  barrier.done.get();
 }
 
 template <class Object>
 void CTree<Object>::stop(){
-  pRoot->Q.push(new Command<Object>('t',NULL));
-}
-
-template <class Object>
-CTree<Object>::CTree(unsigned nodes){
-  if(!nodes)
+  if(stopped)
     return;
-
-  //create balanced CTree of Trees
-  pRoot = new Tree<Object>;//root of CTree
-  pRoot->maxNodes = nodes;
-  pRoot->threads = &threads;
-  nodes--;
-
-  //initialize boost thread
-  threads.push_back(new boost::thread( boost::bind(&Tree<Object>::run, &*pRoot) ));
+  stopped = true;
+  Command<Object> command = {STOP, Object(), NULL, NULL};
+  pRoot->Q.push(command);
+  pRoot->join();
 }
+
+#endif

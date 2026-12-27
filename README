@@ -9,13 +9,65 @@ Mohammed Ahmed - m@rinum.com
 University of Illinois at Chicago
 Student - Spring 2012
 
--------------
-|Information|
--------------
-Running make creates the executable file run.
+------
+|Idea|
+------
+The tree is split into partitions. Each partition is an ordinary
+binary search tree owned by exactly one thread, so tree nodes need
+no locks. Threads send each other commands through queues. A command
+enters at the root partition and is passed left or right until it
+reaches the partition that owns its key. A partition that fills up
+splits, handing its outer parts to new threads.
 
-This is meant for comparison purposes with the SimpleBST
-and ParallelizedBST with different data and operation sizes.
+Commands from one thread for the same key are carried out in the
+order they were sent, even while partitions split.
 
-Queues are used as a method of communication between 
-threads.
+-------
+|Usage|
+-------
+make            builds the benchmark (run) and the tests (test)
+make check      runs the tests
+./run 65535     benchmark with 65535 nodes
+./run 65535 100 the same, with slower key comparisons
+
+Needs a C++11 compiler. Boost is no longer needed.
+
+  CTree<int> T(1000, 8);  //split at 1000 nodes, at most 8 partitions
+  T.insert(5);            //waits for the answer
+  T.insertAsync(6);       //sends the command and returns at once
+  T.wait();               //until everything sent so far is done
+
+-----------
+|Benchmark|
+-----------
+Compared with the same tree code behind a single lock, a third each
+of insert, search and destroy, 4 client threads. Thousands of
+operations per second, median of 5 runs, on a 2-core (4-thread)
+Intel i7-6500U laptop that was also running other programs:
+
+                              single   8 partitions   8 partitions
+  nodes                         lock        waiting        sending
+  1,023                         6082            140           1471
+  65,535                        2232            139           1498
+  1,048,575 (first run)         1121            124            802
+  1,048,575 (second run)        1121            133           2325
+  65,535, slow comparisons        58             71            150
+
+"Waiting" means the caller waits for each answer. "Sending" means it
+does not, and does not receive the answers. "Slow comparisons" is
+./run 65535 1000. The 8-partition sending numbers vary a lot between
+runs on this machine. With 4 partitions they were steadier: 1578 and
+1623 on the two runs with 1,048,575 nodes.
+
+The single lock is faster when operations are cheap, because passing
+a message costs more than the lookup. Partitions pay off when the tree
+is large or comparisons are slow, and callers need not wait.
+
+-------------------
+|Known limitations|
+-------------------
+Every command passes through the root partition, which limits how far
+the structure can scale.
+
+Partitions are not balanced trees, and are never merged or evened out.
+Sorted input makes one long branch, as in any plain binary search tree.
