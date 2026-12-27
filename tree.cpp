@@ -1,247 +1,214 @@
+#ifndef TREE_CPP
+#define TREE_CPP
+
 #include "tree.h"
-using namespace std;
 
 template <class Object>
-Node<Object>* Tree<Object>::searchBST(Object data){
-  if(!pRoot)
-    return NULL;
+Tree<Object>::Tree(size_t maxNodes, std::atomic<int>* spare)
+  : pL(NULL), pR(NULL), pRoot(NULL), nodes(0), maxNodes(maxNodes), spare(spare){}
 
-  Node<Object>* pCur = pRoot;
+template <class Object>
+Tree<Object>::~Tree(){
+  join();
 
-  while(pCur->data != data){
+  std::vector<Node<Object>*> todo;
+  if(pRoot)
+    todo.push_back(pRoot);
+  while(!todo.empty()){
+    Node<Object>* node = todo.back();
+    todo.pop_back();
+    if(node->pL) todo.push_back(node->pL);
+    if(node->pR) todo.push_back(node->pR);
+    delete node;
+  }
+
+  delete pL;
+  delete pR;
+}
+
+template <class Object>
+bool Tree<Object>::searchBST(const Object& data) const {
+  const Node<Object>* pCur = pRoot;
+
+  while(pCur != NULL){
     if(data < pCur->data)
       pCur = pCur->pL;
-    else
+    else if(pCur->data < data)
       pCur = pCur->pR;
-    if(pCur == NULL)
-      return NULL;
+    else
+      return true;
   }
-  return pCur;
+  return false;
 }
 
 template <class Object>
-int Tree<Object>::insertBST(Node<Object>* pNew){
+bool Tree<Object>::insertBST(const Object& data){
+  Node<Object>** link = &pRoot;
 
-  Object data = pNew->data;
-  if(pRoot==NULL){
-    pRoot = pNew;
-    return 1;
-  } else {
-    Node<Object>* pCur = pRoot;
-    Node<Object>* pParent;
-    while(true){
-      pParent = pCur;
-      if(data < pCur->data){
-	pCur = pCur->pL;
-	if(pCur == NULL) {
-	  pParent->pL = pNew;
-	  return 1;
-	}
-      } else{
-	pCur = pCur->pR;
-	if(pCur == NULL){
-	  pParent->pR = pNew;
-	  return 1;
-	}
-      }
-    }
+  while(*link != NULL){
+    if(data < (*link)->data)
+      link = &(*link)->pL;
+    else if((*link)->data < data)
+      link = &(*link)->pR;
+    else
+      return false;//already here
   }
 
-  return 0;
+  *link = new Node<Object>(data);
+  nodes++;
+  return true;
 }
 
 template <class Object>
-int Tree<Object>::destroyBST(Object data, Node<Object>*& root){
-  if(root == NULL)
-    return 0;//data not found
-  if(data < root->data)
-    return destroyBST(data, root->pL);
-  else if(data > root->data)
-    return destroyBST(data, root->pR);
-  else if(root->pL != NULL && root->pR != NULL){//two children
-    root->data = findMin(root->pR)->data;
-    return destroyBST(root->data, root->pR);
-  } else {
-    Node<Object>* oldNode = root;
-    root = (root->pL != NULL) ? root->pL : root->pR;
-    delete oldNode;
-    return 1;
+bool Tree<Object>::destroyBST(const Object& data){
+  Node<Object>** link = &pRoot;
+
+  while(*link != NULL){
+    if(data < (*link)->data)
+      link = &(*link)->pL;
+    else if((*link)->data < data)
+      link = &(*link)->pR;
+    else
+      break;
+  }
+  if(*link == NULL)
+    return false;//data not found
+
+  if((*link)->pL != NULL && (*link)->pR != NULL){//two children
+    Node<Object>* target = *link;
+    link = &target->pR;
+    while((*link)->pL != NULL)
+      link = &(*link)->pL;
+    target->data = (*link)->data;
   }
 
-  return 0;
+  Node<Object>* oldNode = *link;
+  *link = (oldNode->pL != NULL) ? oldNode->pL : oldNode->pR;
+  delete oldNode;
+  nodes--;
+  return true;
 }
 
 template <class Object>
-Node<Object>* Tree<Object>::search(Command<Object>* command){
-
-  Object data = command->node->data;
-
-  if(max && data > max->data && pR != NULL){
-    //pass to right
-    pR->Q.push(command);
-  } else if(min && data < min->data && pL != NULL){
-    //pass to left
-    pL->Q.push(command);
-  } else {
-    //node is in this tree
-    Node<Object>* node = searchBST(data);
-    return node;
+size_t Tree<Object>::numOfNodes(const Node<Object>* node){
+  size_t count = 0;
+  std::vector<const Node<Object>*> todo;
+  if(node)
+    todo.push_back(node);
+  while(!todo.empty()){
+    node = todo.back();
+    todo.pop_back();
+    count++;
+    if(node->pL) todo.push_back(node->pL);
+    if(node->pR) todo.push_back(node->pR);
   }
-  
+  return count;
+}
+
+//the neighbor that owns data, or NULL if this partition does
+template <class Object>
+Tree<Object>* Tree<Object>::route(const Object& data) const {
+  if(pR != NULL && !(data < rightMin[0]))
+    return pR;
+  if(pL != NULL && !(leftMax[0] < data))
+    return pL;
   return NULL;
 }
 
+//Too many nodes: the root's right child and everything to its right become a
+//new partition, and the same on the left. This partition keeps the middle.
 template <class Object>
-void Tree<Object>::insert(Command<Object>* command){
-  Object data = command->node->data;
+void Tree<Object>::split(){
+  if(pRoot->pR != NULL && spare->fetch_sub(1) > 0){
+    Node<Object>* node = pRoot->pR;
+    pRoot->pR = node->pL;
+    node->pL = NULL;
 
-  if(max && data > max->data && pR != NULL){
-    //pass to right
-    pR->Q.push(command);
-  } else if(min && data < min->data && pL != NULL){
-    //pass to left
-    pL->Q.push(command);
-  } else {
-    //node is in this tree
-    if(insertBST(new Node<Object>(data))){
+    Tree<Object>* TR = new Tree<Object>(maxNodes, spare);
+    TR->pRoot = node;
+    TR->nodes = numOfNodes(node);
+    TR->pR = pR;
+    TR->rightMin = rightMin;
+    rightMin.assign(1, node->data);
+    pR = TR;
+    nodes -= TR->nodes;
+    TR->start();
+  }
 
-      if(!max){//only 1 node in tree
-	max = pRoot;
-	min = pRoot;
-      }
+  if(pRoot->pL != NULL && spare->fetch_sub(1) > 0){
+    Node<Object>* node = pRoot->pL;
+    pRoot->pL = node->pR;
+    node->pR = NULL;
 
-      if(max->pR) //new max?
-	max = max->pR;
-      if(min->pL) //new min?
-	min = min->pL;
-
-      nodes++;
-    }
-    
-    //do we have too many nodes?
-    if(nodes == maxNodes){
-      //create new left & right trees
-
-      if(pRoot->pR){
-	Tree<Object>* TR = new Tree<Object>;
-	TR->pR = pR;
-	pR = TR;
-	pR->maxNodes = maxNodes;
-	pR->pRoot = pRoot->pR->pR;
-	pR->nodes = numOfNodes(pRoot->pR->pR);
-	pR->max = max;
-	pR->min = findMin(pRoot->pR->pR);
-	pR->Q.push(new Command<Object>('i',new Node<Object>(pRoot->pR->data)));
-	Node<Object>* oldNode = pRoot->pR;
-	pRoot->pR = oldNode->pL;
-	delete oldNode;
-	pR->threads = threads;
-	//initialize new tree partition
-	threads->push_back(new boost::thread( boost::bind(&Tree<Object>::run, &*pR) ));
-      }
-
-      if(pRoot->pL){
-	Tree<Object>* TL = new Tree<Object>;
-	TL->pL = pL;
-	pL = TL;
-	pL->maxNodes = maxNodes;
-	pL->pRoot = pRoot->pL->pL;
-	pL->nodes = numOfNodes(pRoot->pL->pL);
-	pL->max = max;
-	pL->min = findMin(pRoot->pL->pL);
-	pL->Q.push(new Command<Object>('i',new Node<Object>(pRoot->pL->data)));
-	Node<Object>* oldNode = pRoot->pL;
-	pRoot->pL = oldNode->pR;
-	delete oldNode;
-	pL->threads = threads;
-	//initialize new tree partition
-	threads->push_back(new boost::thread( boost::bind(&Tree<Object>::run, &*pL) ));
-      }
-
-      nodes = numOfNodes(pRoot);
-      max = findMax(pRoot);
-      min = findMin(pRoot);
-
-    }
+    Tree<Object>* TL = new Tree<Object>(maxNodes, spare);
+    TL->pRoot = node;
+    TL->nodes = numOfNodes(node);
+    TL->pL = pL;
+    TL->leftMax = leftMax;
+    leftMax.assign(1, node->data);
+    pL = TL;
+    nodes -= TL->nodes;
+    TL->start();
   }
 }
 
 template <class Object>
-void Tree<Object>::destroy(Command<Object>* command){
-
-  Object data = command->node->data;
-
-  if(max && data > max->data && pR != NULL){
-    //pass to right
-    pR->Q.push(command);
-  } else if(min && data < min->data && pL != NULL){
-    //pass to left
-    pL->Q.push(command);
-  } else {
-    //node is in this tree
-
-    if(destroyBST(data,pRoot)){
-      nodes--;
-
-      //the only time max or min is not set is if it was just deleted
-      if(!max)
-	max = findMax(pRoot);
-      if(!min)
-	min = findMin(pRoot);
-    }    
-  }
+void Tree<Object>::start(){
+  worker = std::thread(&Tree<Object>::run, this);
 }
 
 template <class Object>
-int Tree<Object>::numOfNodes(Node<Object>* node){
-  if(!node)
-    return 0;
-
-  return 1 + numOfNodes(node->pL) + numOfNodes(node->pR);
+void Tree<Object>::join(){
+  if(worker.joinable())
+    worker.join();
+  //our thread has ended, so pL and pR can no longer change
+  if(pL) pL->join();
+  if(pR) pR->join();
 }
 
 template <class Object>
-Node<Object>* Tree<Object>::findMax(Node<Object>* node){
-  if(node != NULL)
-    while(node->pR != NULL)
-      node = node->pR;
+void Tree<Object>::run(){
+  Command<Object> command;
 
-  return node;
-}
+  while(true){
+    Q.wait_and_pop(command);
 
-template <class Object>
-Node<Object>* Tree<Object>::findMin(Node<Object>* node){
-  if(node != NULL)
-    while(node->pL != NULL)
-      node = node->pL;
-
-  return node;
-}
-
-template <class Object>
-int Tree<Object>::run(){
-  Command<Object>* command;
-
-  while(Q.wait_and_pop(command)){
-
-    if(command->cmd == 's')
-      search(command);
-    else if(command->cmd == 'i')
-      insert(command);
-    else if(command->cmd == 'd')
-      destroy(command);
-    else if(command->cmd == 't'){
-      if(pR){
-	pR->Q.push(command);
-      }
-      if(pL){
-	pL->Q.push(command);
-      }
-      
-      return 1;
+    if(command.cmd == STOP){
+      if(pR) pR->Q.push(command);
+      if(pL) pL->Q.push(command);
+      return;
     }
 
-  }
+    if(command.cmd == BARRIER){
+      Barrier* barrier = command.barrier;
+      barrier->outstanding += (pL != NULL) + (pR != NULL);
+      if(pR) pR->Q.push(command);
+      if(pL) pL->Q.push(command);
+      if(--barrier->outstanding == 0)
+        barrier->done.set(true);
+      continue;
+    }
 
-  return 0;
+    Tree<Object>* owner = route(command.data);
+    if(owner != NULL){
+      owner->Q.push(command);
+      continue;
+    }
+
+    bool answer = false;
+    if(command.cmd == SEARCH)
+      answer = searchBST(command.data);
+    else if(command.cmd == INSERT)
+      answer = insertBST(command.data);
+    else if(command.cmd == DESTROY)
+      answer = destroyBST(command.data);
+
+    if(command.result)
+      command.result->set(answer);
+
+    if(command.cmd == INSERT && answer && nodes >= maxNodes && spare->load() > 0)
+      split();
+  }
 }
+
+#endif

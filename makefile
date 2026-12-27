@@ -1,17 +1,18 @@
 #----------------------------------------------------
 # makefile
 #----------------------------------------------------
-FLAGS= -g -Wall -Wextra
-run: ctree.o tree.o main.o
-	g++ $(FLAGS) -o run tree.o ctree.o main.o -lboost_thread
-tree.o: tree.cpp tree.h
-	g++ $(FLAGS) -c tree.cpp
-ctree.o: ctree.cpp ctree.h tree.cpp tree.h
-	g++ $(FLAGS) -c ctree.cpp
-main.o: main.cpp tree.h ctree.h
-	g++ $(FLAGS) -c main.cpp
+CXX = g++
+FLAGS = -std=c++11 -O2 -Wall -Wextra -pthread
+HEADERS = tree.h tree.cpp ctree.h ctree.cpp locked_tree.h
+
+all: run test
+run: main.cpp $(HEADERS)
+	$(CXX) $(FLAGS) -o run main.cpp
+test: test.cpp $(HEADERS)
+	$(CXX) $(FLAGS) -o test test.cpp
+check: test
+	./test
 clean:
-	rm -f *.o *~ run
+	rm -f *.o *~ run test run.exe test.exe
 
-
-
+.PHONY: all check clean
